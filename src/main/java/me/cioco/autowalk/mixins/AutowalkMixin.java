@@ -28,7 +28,7 @@ public class AutowalkMixin {
 
     @Unique private final Random autowalkRandom = new Random();
 
-    @Unique private int  autowalkRandomPauseCounter = 0;
+    @Unique private int autowalkRandomPauseCounter = 0;
 
     @Unique private boolean autowalkPressedForward = false;
     @Unique private boolean autowalkPressedBack    = false;
@@ -49,6 +49,8 @@ public class AutowalkMixin {
     @Unique private boolean autowalkSavedLeft      = false;
     @Unique private boolean autowalkSavedRight     = false;
     @Unique private int autowalkEatDelay = 0;
+
+    @Unique private boolean autowalkJumpQueued = false;
 
     @Inject(method = "tick", at = @At("HEAD"))
     private void onTick(CallbackInfo ci) {
@@ -134,7 +136,6 @@ public class AutowalkMixin {
                 }
             }
         }
-
         else {
             autowalkApplyMovementMode(mc, player, config);
             if (config.avoidHostileMobs && autowalkNearbyHostile(player, config.hostileAvoidDistance)) {
@@ -183,6 +184,11 @@ public class AutowalkMixin {
             autowalkPressedJump = false;
         }
 
+        if (autowalkJumpQueued && player.onGround() && !autowalkPressedJump) {
+            autowalkDoJump(mc);
+            autowalkJumpQueued = false;
+        }
+
         if (config.autoJump) {
             autowalkHandleAutoJump(mc, player, config);
         }
@@ -195,10 +201,8 @@ public class AutowalkMixin {
     @Unique
     private void autowalkApplyMovementMode(Minecraft mc, Player player, AutoWalkConfig config) {
         switch (config.movementMode) {
-
             case MANUAL:
                 break;
-
             case RANDOM:
                 if (autowalkRandomTimer <= 0) {
                     autowalkRandomTimer = 60 + autowalkRandom.nextInt(120);
@@ -213,7 +217,6 @@ public class AutowalkMixin {
                     autowalkRandomTimer--;
                 }
                 break;
-
             case CIRCLE:
                 config.moveForward = true;
                 config.moveBack    = false;
@@ -228,30 +231,25 @@ public class AutowalkMixin {
     @Unique
     private void autowalkHandleDamageResponse(Minecraft mc, Player player, AutoWalkConfig config) {
         switch (config.damageResponse) {
-
             case STOP:
                 autowalkHandleDisable(mc, config, "AutoWalk: Stopped due to damage.");
                 break;
-
             case TURN_BACK:
                 config.moveForward = !config.moveForward;
                 config.moveBack    = !config.moveBack;
                 config.moveLeft    = !config.moveLeft;
                 config.moveRight   = !config.moveRight;
                 break;
-
             case RANDOM_TURN:
                 if (autowalkEvasionPhase == 0) {
                     autowalkStartEvasion(config);
                 }
                 break;
-
             case JUMP:
                 if (player.onGround()) {
                     autowalkDoJump(mc);
                 }
                 break;
-
             case IGNORE:
                 break;
         }
@@ -298,77 +296,111 @@ public class AutowalkMixin {
         double dx = -Math.sin(radY);
         double dz = Math.cos(radY);
 
-        double lookAhead = player.isSprinting() ? 2.2 : 1.6;
-        int checkX = (int) Math.floor(player.getX() + dx * lookAhead);
-        int checkZ = (int) Math.floor(player.getZ() + dz * lookAhead);
-        int playerY = (int) Math.floor(player.getY());
+        if (player.onGround() && player.horizontalCollision) {
+            autowalkJumpQueued = true;
+        }
 
-        if (config.avoidLava) {
-            for (int dy = -1; dy <= 0; dy++) {
-                BlockPos bp = new BlockPos(checkX, playerY + dy, checkZ);
-                var state = level.getBlockState(bp);
-                var fluid = level.getFluidState(bp);
-                if (state.is(Blocks.LAVA) || state.is(Blocks.MAGMA_BLOCK) || fluid.is(Fluids.LAVA)) {
-                    if (autowalkHandleHazard(mc, player, config, "lava")) return;
+        double[] lookAheads = player.isSprinting()
+                ? new double[]{1.2, 2.0, 2.8}
+                : new double[]{0.8, 1.5, 2.2};
+
+        double[][] offsets = {
+                {0, 0},
+                {0.3, 0},
+                {-0.3, 0}
+        };
+
+        boolean obstacleAhead = false;
+
+        for (double lookAhead : lookAheads) {
+            for (double[] offset : offsets) {
+                double perpX = -dz * offset[0];
+                double perpZ = dx * offset[0];
+
+                int checkX = (int) Math.floor(player.getX() + dx * lookAhead + perpX);
+                int checkZ = (int) Math.floor(player.getZ() + dz * lookAhead + perpZ);
+                int playerY = (int) Math.floor(player.getY());
+
+                if (offset[0] == 0 && lookAhead == lookAheads[0]) {
+                    if (config.avoidLava) {
+                        for (int dy = -1; dy <= 0; dy++) {
+                            BlockPos bp = new BlockPos(checkX, playerY + dy, checkZ);
+                            var state = level.getBlockState(bp);
+                            var fluid = level.getFluidState(bp);
+                            if (state.is(Blocks.LAVA) || state.is(Blocks.MAGMA_BLOCK) || fluid.is(Fluids.LAVA)) {
+                                if (autowalkHandleHazard(mc, player, config, "lava")) return;
+                                break;
+                            }
+                        }
+                    }
+                    if (config.avoidFire) {
+                        BlockPos bp = new BlockPos(checkX, playerY, checkZ);
+                        var block = level.getBlockState(bp).getBlock();
+                        if (block == Blocks.FIRE || block == Blocks.SOUL_FIRE) {
+                            if (autowalkHandleHazard(mc, player, config, "fire")) return;
+                        }
+                    }
+                    if (config.avoidCactus) {
+                        for (int dy = 0; dy <= 1; dy++) {
+                            BlockPos bp = new BlockPos(checkX, playerY + dy, checkZ);
+                            if (level.getBlockState(bp).is(Blocks.CACTUS)) {
+                                if (autowalkHandleHazard(mc, player, config, "cactus")) return;
+                            }
+                        }
+                    }
+                    if (config.avoidBerryBush) {
+                        for (int dy = 0; dy <= 1; dy++) {
+                            BlockPos bp = new BlockPos(checkX, playerY + dy, checkZ);
+                            if (level.getBlockState(bp).is(Blocks.SWEET_BERRY_BUSH)) {
+                                if (autowalkHandleHazard(mc, player, config, "berry bush")) return;
+                            }
+                        }
+                    }
+                    if (config.avoidDrops) {
+                        BlockPos aheadFloor = new BlockPos(checkX, playerY - 1, checkZ);
+                        if (!level.getBlockState(aheadFloor).isSolid()) {
+                            int dropDepth = 0;
+                            for (int dy = 1; dy <= config.jumpDropThreshold + 2; dy++) {
+                                if (level.getBlockState(aheadFloor.below(dy)).isSolid()) break;
+                                dropDepth++;
+                            }
+                            if (dropDepth > config.jumpDropThreshold) {
+                                autowalkHandleDisable(mc, config, "AutoWalk: Stopped — big drop detected!");
+                                return;
+                            }
+                        }
+                    }
+                }
+
+                BlockPos feetAhead  = new BlockPos(checkX, playerY, checkZ);
+                BlockPos chestAhead = new BlockPos(checkX, playerY + 1, checkZ);
+                BlockPos headAhead  = new BlockPos(checkX, playerY + 2, checkZ);
+
+                boolean obstacle   = level.getBlockState(feetAhead).isSolid()
+                        || level.getBlockState(chestAhead).isSolid();
+                boolean clearAbove = !level.getBlockState(headAhead).isSolid();
+
+                if (obstacle && clearAbove) {
+                    obstacleAhead = true;
                     break;
                 }
             }
+            if (obstacleAhead) break;
         }
 
-        if (config.avoidFire) {
-            BlockPos bp = new BlockPos(checkX, playerY, checkZ);
-            var block = level.getBlockState(bp).getBlock();
-            if (block == Blocks.FIRE || block == Blocks.SOUL_FIRE) {
-                if (autowalkHandleHazard(mc, player, config, "fire")) return;
-            }
+        if (!obstacleAhead && !player.horizontalCollision) {
+            autowalkJumpQueued = false;
+            return;
         }
 
-        if (config.avoidCactus) {
-            for (int dy = 0; dy <= 1; dy++) {
-                BlockPos bp = new BlockPos(checkX, playerY + dy, checkZ);
-                if (level.getBlockState(bp).is(Blocks.CACTUS)) {
-                    if (autowalkHandleHazard(mc, player, config, "cactus")) return;
-                    break;
-                }
-            }
-        }
-
-        if (config.avoidBerryBush) {
-            for (int dy = 0; dy <= 1; dy++) {
-                BlockPos bp = new BlockPos(checkX, playerY + dy, checkZ);
-                if (level.getBlockState(bp).is(Blocks.SWEET_BERRY_BUSH)) {
-                    if (autowalkHandleHazard(mc, player, config, "berry bush")) return;
-                    break;
-                }
-            }
-        }
-
-        if (config.avoidDrops) {
-            BlockPos aheadFloor = new BlockPos(checkX, playerY - 1, checkZ);
-            if (!level.getBlockState(aheadFloor).isSolid()) {
-                int dropDepth = 0;
-                for (int dy = 1; dy <= config.jumpDropThreshold + 2; dy++) {
-                    if (level.getBlockState(aheadFloor.below(dy)).isSolid()) break;
-                    dropDepth++;
-                }
-                if (dropDepth > config.jumpDropThreshold) {
-                    autowalkHandleDisable(mc, config, "AutoWalk: Stopped — big drop detected!");
-                    return;
-                }
-            }
-        }
-
-        BlockPos feetAhead = new BlockPos(checkX, playerY, checkZ);
-        BlockPos chestAhead = new BlockPos(checkX, playerY + 1, checkZ);
-        BlockPos headAhead = new BlockPos(checkX, playerY + 2, checkZ);
-
-        boolean obstacle = level.getBlockState(feetAhead).isSolid() || level.getBlockState(chestAhead).isSolid();
-        boolean clearAbove = !level.getBlockState(headAhead).isSolid();
-
-        if (obstacle && clearAbove && player.onGround()) {
+        if (player.onGround()) {
             autowalkDoJump(mc);
+            autowalkJumpQueued = false;
+        } else {
+            autowalkJumpQueued = true;
         }
     }
+
     @Unique
     private void autowalkHandleWaterSurface(Minecraft mc, Player player) {
         if (!player.isInWater()) return;

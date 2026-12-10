@@ -146,7 +146,9 @@ public class AutoWalkScreen extends Screen {
     }
 
     @Override
-    public void extractRenderState(GuiGraphicsExtractor ctx, int mouseX, int mouseY, float delta) {
+    public void extractRenderState(GuiGraphicsExtractor ctx) {
+        super.extractRenderState(ctx);
+
         ctx.fillGradient(0, 0, width, height, 0xC0101010, 0xD0101010);
 
         int cx     = width / 2;
@@ -176,16 +178,17 @@ public class AutoWalkScreen extends Screen {
         }
 
         for (AbstractWidget widget : scrollableWidgets) {
-            widget.visible = (widget.getY() + widget.getHeight() > 40 && widget.getY() < height - 70);
-            if (widget.visible) {
-                widget.extractRenderState(ctx, mouseX, mouseY, delta);
+            boolean visible = widget.getY() + widget.getHeight() > 40 && widget.getY() < height - 70;
+            widget.setVisible(visible);
+            if (visible) {
+                widget.extractRenderState(ctx);
             }
         }
 
         ctx.disableScissor();
 
-        globalToggleButton.extractRenderState(ctx, mouseX, mouseY, delta);
-        doneButton.extractRenderState(ctx, mouseX, mouseY, delta);
+        globalToggleButton.extractRenderState(ctx);
+        doneButton.extractRenderState(ctx);
 
         drawScrollBar(ctx);
     }
