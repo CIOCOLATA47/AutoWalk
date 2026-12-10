@@ -1,7 +1,6 @@
 package me.cioco.autowalk.mixins;
 
 import me.cioco.autowalk.config.AutoWalkConfig;
-import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.Hud;
@@ -19,7 +18,6 @@ public class AutowalkHudMixin {
     )
     private void renderAutoWalkStatus(
             GuiGraphicsExtractor graphics,
-            DeltaTracker deltaTracker,
             CallbackInfo ci
     ) {
         Minecraft client = Minecraft.getInstance();
